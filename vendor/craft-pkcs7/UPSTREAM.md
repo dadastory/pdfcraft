@@ -1,0 +1,2 @@
+The source and tests come from [craft-libs/crates/pkcs7](https://github.com/storytold/craft-libs/tree/9888a585552d872ec94734daf064f96a0a25c41e/crates/pkcs7) at the PdfCraft 0.23.2 pin, with the original licenses and notices.
+Only the manifest differs. Workspace metadata and dependencies are expanded for standalone use, and rsa is pinned to stable 0.10.0 to match pdfcraft-sign. Remove this copy once craft-libs accepts the stable dependency.

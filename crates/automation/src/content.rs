@@ -57,7 +57,10 @@ fn style(a: &Args, t: &mut AddedText) -> Result<()> {
         t.size = s;
     }
     if let Some(f) = a.opt_str("font")? {
+        t.font_resource = None;
         t.family = if let Some(index) = pdfcraft_fonts::embedding::selected_packaged_font(f) {
+            t.bold = false;
+            t.italic = false;
             FontFamily::Packaged(index)
         } else {
             match f.to_ascii_lowercase().as_str() {

@@ -35,14 +35,35 @@ pub struct CraftFont {
     /// ISO 15924 scripts the font is for, e.g. `"Jpan"`.
     pub scripts: &'static [&'static str],
     pub bytes: &'static [u8],
+    pub index: u32,
+    pub role: Option<&'static str>,
     pub served: Option<ServedFont>,
 }
 
 include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
+/// PdfCraft uses this name for both embedded and host-registered faces.
+pub type EmbeddedFace = CraftFont;
+
 impl CraftFont {
+    /// Present the original manifest metadata and only loaded programs to the native UI stack.
+    pub fn loaded_face(&'static self) -> Option<craft_fonts_build::EmbeddedFace> {
+        self.is_loaded().then(|| craft_fonts_build::EmbeddedFace {
+            family: self.family,
+            style: self.style,
+            scripts: self.scripts,
+            index: self.index,
+            bytes: self.data(),
+            role: self.role,
+        })
+    }
+
+    pub fn has_script(&self, tag: &str) -> bool {
+        self.scripts.iter().any(|s| *s == tag || s.strip_prefix(tag).is_some_and(|suffix| suffix.starts_with('-')))
+    }
+
     pub const fn embedded(family: &'static str, style: &'static str, scripts: &'static [&'static str], bytes: &'static [u8]) -> Self {
-        Self { family, style, scripts, bytes, served: None }
+        Self { family, style, scripts, bytes, index: 0, role: None, served: None }
     }
 
     /// Immutable after registration; empty while a served face has not been requested.
@@ -75,7 +96,7 @@ impl CraftFont {
     }
     /// Whether the font is meant for `script` (ISO 15924, e.g. `"Jpan"`).
     pub fn covers(&self, script: &str) -> bool {
-        self.scripts.contains(&script)
+        self.has_script(script)
     }
 
     /// A unique name for registering the face with a font system ("BIZ UDPGothic Bold").
@@ -321,6 +342,8 @@ mod tests {
             style: "Regular",
             scripts: &["Latn"],
             bytes: &[],
+            index: 0,
+            role: None,
             served: Some(ServedFont {
                 id: "inter-regular",
                 label: "Inter Regular",

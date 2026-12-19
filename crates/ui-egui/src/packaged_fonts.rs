@@ -22,11 +22,11 @@ pub(crate) struct PendingFont {
 
 impl PdfCraftApp {
     /// Called on every new font choice, including choices that are already loaded.
-    pub(crate) fn choose_packaged_font(&mut self, font: usize, selection: FontSelection) {
+    pub(crate) fn choose_packaged_font(&mut self, ctx: &egui::Context, font: usize, selection: FontSelection) {
         self.pending_font = None;
         let Some(face) = pdfcraft_fonts::CRAFT_FONTS.get(font) else { return };
         if face.is_loaded() {
-            self.apply_font_selection(selection);
+            self.apply_font_selection(ctx, selection);
             return;
         }
         let Some(host) = &self.host_font_request else {
@@ -38,7 +38,7 @@ impl PdfCraftApp {
         self.pending_font = Some(PendingFont { target: self.pick_target(self.active_ids().map(|(_, id)| id)), selection, result });
     }
 
-    pub(crate) fn process_font_requests(&mut self) {
+    pub(crate) fn process_font_requests(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.pending_font.take() else { return };
         if self.pick_target(self.active_ids().map(|(_, id)| id)) != pending.target {
             return;
@@ -49,7 +49,7 @@ impl PdfCraftApp {
                     return;
                 }
                 match result {
-                    Ok(()) => self.apply_font_selection(pending.selection),
+                    Ok(()) => self.apply_font_selection(ctx, pending.selection),
                     Err(error) => self.notify_error(error),
                 }
             }
@@ -58,11 +58,11 @@ impl PdfCraftApp {
         }
     }
 
-    fn apply_font_selection(&mut self, selection: FontSelection) {
+    fn apply_font_selection(&mut self, ctx: &egui::Context, selection: FontSelection) {
         let Some((view, _)) = self.active_ids() else { return };
         match selection {
             FontSelection::Paragraph { before, resource } => {
-                let Some(current) = self.views.get(view).and_then(|v| v.line_editor.as_ref()) else { return };
+                let Some(current) = self.views.get(view).and_then(|v| v.session.line_editor.as_ref()) else { return };
                 // Layout, scroll and caret may change while loading; text and formatting may not.
                 if current.page != before.page || current.block != before.block || current.text != before.text || current.style() != before.style() {
                     return;
@@ -71,11 +71,10 @@ impl PdfCraftApp {
                 editor.font_resource = Some(resource);
                 editor.look.bold = false;
                 editor.look.italic = false;
-                let ctx = self.ctx.clone();
-                self.apply_line_format(view, editor, ctx.as_ref());
+                self.apply_line_format(ctx, view, editor);
             }
             FontSelection::Draft { view: index, before, after } => {
-                let Some(current) = self.views.get(index).and_then(|v| v.content.draft.as_ref()) else { return };
+                let Some(current) = self.views.get(index).and_then(|v| v.session.content.draft.as_ref()) else { return };
                 if index != view
                     || current.page != before.page
                     || current.index != before.index
@@ -84,15 +83,15 @@ impl PdfCraftApp {
                 {
                     return;
                 }
-                self.restyle_draft(index, *after);
+                self.restyle_draft(ctx, index, *after);
             }
             FontSelection::Added { before, after, selected } => {
                 let after = *after;
-                if self.views.get(view).is_none_or(|v| v.content.selected != selected || v.line_editor.is_some()) {
+                if self.views.get(view).is_none_or(|v| v.session.content.selected != selected || v.session.line_editor.is_some()) {
                     return;
                 }
                 if let Some((page, index)) = selected {
-                    if self.apply_edit(Edit::UpdateContent { page, index, content: pdfcraft_engine::AddedContent::Text(after.clone()) }) {
+                    if self.apply_edit(ctx, Edit::UpdateContent { page, index, content: pdfcraft_engine::AddedContent::Text(after.clone()) }) {
                         self.text_style = AddedText { text: String::new(), rect: [0.0; 4], ..after };
                     }
                 } else if self.quick_tool == QuickTool::AddText && self.text_style == before {
@@ -102,21 +101,21 @@ impl PdfCraftApp {
         }
     }
 
-    pub(crate) fn defer_draft_font(&mut self, view: usize, before: &crate::content_ui::TextDraft, after: &AddedText) -> bool {
+    pub(crate) fn defer_draft_font(&mut self, ctx: &egui::Context, view: usize, before: &crate::content_ui::TextDraft, after: &AddedText) -> bool {
         let FontFamily::Packaged(index) = after.family else { return false };
         if before.style.family == after.family || pdfcraft_fonts::CRAFT_FONTS.get(index).is_none_or(|face| face.is_loaded()) {
             return false;
         }
-        self.choose_packaged_font(index, FontSelection::Draft { view, before: Box::new(before.clone()), after: Box::new(after.clone()) });
+        self.choose_packaged_font(ctx, index, FontSelection::Draft { view, before: Box::new(before.clone()), after: Box::new(after.clone()) });
         true
     }
 
-    pub(crate) fn defer_added_font(&mut self, before: &AddedText, after: &AddedText, selected: Option<(usize, usize)>) -> bool {
+    pub(crate) fn defer_added_font(&mut self, ctx: &egui::Context, before: &AddedText, after: &AddedText, selected: Option<(usize, usize)>) -> bool {
         let FontFamily::Packaged(index) = after.family else { return false };
         if before.family == after.family || pdfcraft_fonts::CRAFT_FONTS.get(index).is_none_or(|face| face.is_loaded()) {
             return false;
         }
-        self.choose_packaged_font(index, FontSelection::Added { before: before.clone(), after: Box::new(after.clone()), selected });
+        self.choose_packaged_font(ctx, index, FontSelection::Added { before: before.clone(), after: Box::new(after.clone()), selected });
         true
     }
 }
@@ -126,9 +125,9 @@ mod tests {
     use super::*;
 
     fn app() -> PdfCraftApp {
-        let mut app = PdfCraftApp::new();
+        let mut app = PdfCraftApp::for_unit_tests();
         let bytes = app.session.create_blank(300.0, 240.0, 1).unwrap();
-        app.open_bytes("font-test.pdf", None, bytes.as_ref().clone()).unwrap();
+        app.open_bytes(&egui::Context::default(), "font-test.pdf", None, bytes.as_ref().clone()).unwrap();
         app.quick_tool = QuickTool::AddText;
         app
     }
@@ -148,28 +147,20 @@ mod tests {
     #[test]
     fn a_loaded_font_restyles_only_the_added_text_draft_it_was_chosen_for() {
         let mut app = app();
-        let before = crate::content_ui::TextDraft {
-            page: 0,
-            index: None,
-            rect: [20.0, 20.0, 200.0, 100.0],
-            text: "draft".into(),
-            style: app.text_style.clone(),
-            focus: true,
-            selection: None,
-            typing_from: None,
-        };
-        app.views[0].content.draft = Some(before.clone());
+        let mut before = crate::content_ui::TextDraft::new(0, None, [20.0, 20.0, 200.0, 100.0], "draft".into(), app.text_style.clone());
+        before.focus = true;
+        app.views[0].session.content.draft = Some(before.clone());
         let selection = || FontSelection::Draft {
             view: 0,
             before: Box::new(before.clone()),
             after: Box::new(AddedText { family: FontFamily::Times, ..before.style.clone() }),
         };
-        app.apply_font_selection(selection());
-        assert_eq!(app.views[0].content.draft.as_ref().unwrap().style.family, FontFamily::Times);
-        app.views[0].content.draft = Some(crate::content_ui::TextDraft { text: "newer typing".into(), ..before.clone() });
-        app.apply_font_selection(selection());
-        assert_eq!(app.views[0].content.draft.as_ref().unwrap().style.family, FontFamily::Helvetica);
-        assert_eq!(app.views[0].content.draft.as_ref().unwrap().text, "newer typing");
+        app.apply_font_selection(&egui::Context::default(), selection());
+        assert_eq!(app.views[0].session.content.draft.as_ref().unwrap().style.family, FontFamily::Times);
+        app.views[0].session.content.draft = Some(crate::content_ui::TextDraft { text: "newer typing".into(), ..before.clone() });
+        app.apply_font_selection(&egui::Context::default(), selection());
+        assert_eq!(app.views[0].session.content.draft.as_ref().unwrap().style.family, FontFamily::Helvetica);
+        assert_eq!(app.views[0].session.content.draft.as_ref().unwrap().text, "newer typing");
     }
 
     #[test]
@@ -180,12 +171,12 @@ mod tests {
         let (_, id) = app.active_ids().unwrap();
         app.session.apply(id, Edit::RotatePages { pages: vec![0], degrees: 90 }).unwrap();
         reply.send(Ok(())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style, original);
         let reply = pending(&mut app, FontFamily::Times);
         app.active = None;
         reply.send(Ok(())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style, original);
     }
 
@@ -195,10 +186,10 @@ mod tests {
         let old = pending(&mut app, FontFamily::Times);
         let current = pending(&mut app, FontFamily::Courier);
         assert!(old.send(Ok(())).is_err(), "only the stale delivery is dropped");
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style.family, FontFamily::Helvetica);
         current.send(Ok(())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style.family, FontFamily::Courier);
     }
 
@@ -206,15 +197,15 @@ mod tests {
     fn failed_loads_can_be_retried_and_a_changed_draft_is_not_overwritten() {
         let mut app = app();
         pending(&mut app, FontFamily::Times).send(Err("network unavailable".into())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style.family, FontFamily::Helvetica);
         pending(&mut app, FontFamily::Times).send(Ok(())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style.family, FontFamily::Times);
         let reply = pending(&mut app, FontFamily::Courier);
         app.text_style.size = 24.0;
         reply.send(Ok(())).unwrap();
-        app.process_font_requests();
+        app.process_font_requests(&egui::Context::default());
         assert_eq!(app.text_style.family, FontFamily::Times);
         assert_eq!(app.text_style.size, 24.0);
     }
