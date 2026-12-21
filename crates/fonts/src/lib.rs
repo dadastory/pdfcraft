@@ -19,10 +19,10 @@ pub mod shaped_text;
 mod shaping;
 pub mod source_shaping;
 pub use craft::{
-    CRAFT_FONTS, CraftFont, EmbeddedFace, SHIPPORI_MINCHO, ServedFont, document_arabic_font, document_devanagari_font, document_hebrew_font,
-    document_japanese_font, document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts, document_thai_font,
-    font_generation, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts, ui_japanese_fonts, ui_telugu_fonts,
-    ui_thai_fonts,
+    CRAFT_FONTS, CraftFont, EmbeddedFace, SHIPPORI_MINCHO, ServedFont, configure_served_fonts, document_arabic_font, document_devanagari_font,
+    document_hebrew_font, document_japanese_font, document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts,
+    document_thai_font, font_generation, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts, ui_japanese_fonts,
+    ui_telugu_fonts, ui_thai_fonts,
 };
 pub use craft_pdf::fonts::{
     Std14, Std14Match, UnicodeCMap, encodings, first_non_win_ansi, fits_win_ansi, win_ansi, win_ansi_byte, win_ansi_char, win_ansi_encodable,

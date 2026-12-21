@@ -1,8 +1,8 @@
 //! Fonts from the optional craft-fonts build input (<https://github.com/storytold/craft-fonts>).
 //!
 //! `build.rs` embeds every font in craft-fonts' manifest when PdfCraft is built with
-//! `CRAFT_FONTS_DIR=<checkout>`; otherwise [`CRAFT_FONTS`] is empty and everything here returns
-//! nothing. Callers must work either way.
+//! `CRAFT_FONTS_DIR=<checkout>`. A host can instead supply a served catalog before first use.
+//! The selected table stays immutable for the lifetime of this module.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,6 +28,32 @@ pub struct ServedFont {
     program: OnceLock<Vec<u8>>,
 }
 
+impl ServedFont {
+    /// Create a descriptor without admitting bytes. Registration still verifies the program.
+    pub fn new(
+        id: &'static str,
+        label: &'static str,
+        postscript_name: &'static str,
+        url: &'static str,
+        sha256: [u8; 32],
+        byte_size: usize,
+        default: bool,
+    ) -> Self {
+        Self {
+            id,
+            label,
+            postscript_name,
+            url,
+            sha256,
+            byte_size,
+            default,
+            #[cfg(not(target_arch = "wasm32"))]
+            local_file: "",
+            program: OnceLock::new(),
+        }
+    }
+}
+
 /// A font from the optional craft-fonts build input (empty unless built with `CRAFT_FONTS_DIR`).
 pub struct CraftFont {
     pub family: &'static str,
@@ -40,7 +66,47 @@ pub struct CraftFont {
     pub served: Option<ServedFont>,
 }
 
-include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
+mod compiled {
+    use super::*;
+    include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
+}
+
+// Font indexes and references are retained in documents, UI state and name caches. The
+// first reader pins the build input if the host has not supplied its snapshot yet.
+static CATALOG: OnceLock<Option<Vec<CraftFont>>> = OnceLock::new();
+
+/// A different catalog requires a fresh module. Existing document indexes stay valid.
+pub fn configure_served_fonts(fonts: Vec<CraftFont>) -> Result<(), &'static str> {
+    if fonts.iter().any(|face| face.served.is_none() || !face.bytes.is_empty() || face.index != 0)
+        || fonts.iter().filter(|face| face.served.as_ref().is_some_and(|s| s.default)).count() != 1
+    {
+        return Err("Expected standalone served fonts with one default");
+    }
+    CATALOG.set(Some(fonts)).map_err(|_| "Font catalog already in use")
+}
+
+/// Read-only access to the module's selected font table.
+#[derive(Clone, Copy)]
+pub struct FontCatalog;
+
+pub static CRAFT_FONTS: FontCatalog = FontCatalog;
+
+impl std::ops::Deref for FontCatalog {
+    type Target = [CraftFont];
+
+    fn deref(&self) -> &Self::Target {
+        CATALOG.get_or_init(|| None).as_deref().unwrap_or(compiled::CRAFT_FONTS)
+    }
+}
+
+impl IntoIterator for FontCatalog {
+    type Item = &'static CraftFont;
+    type IntoIter = std::slice::Iter<'static, CraftFont>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        CRAFT_FONTS.iter()
+    }
+}
 
 /// PdfCraft uses this name for both embedded and host-registered faces.
 pub type EmbeddedFace = CraftFont;
@@ -222,7 +288,7 @@ fn order_cjk<'a>(faces: impl IntoIterator<Item = &'a CraftFont>, prefer_hans: bo
 /// The face for Japanese text written into PDFs (serif document text): Shippori Mincho, then
 /// BIZ UDMincho, then any other regular `Jpan` face. `None` without craft-fonts.
 pub fn document_japanese_font() -> Option<&'static CraftFont> {
-    document_face(CRAFT_FONTS, true, false)
+    document_face(&CRAFT_FONTS, true, false)
 }
 
 /// A real Japanese document face matching serif/sans and weight where available.
@@ -230,7 +296,7 @@ pub fn document_japanese_font() -> Option<&'static CraftFont> {
 /// serif text keeps the document Mincho preference. No synthetic weight or slant is applied.
 /// `None` without craft-fonts. The small web input currently has only Gothic Regular.
 pub fn document_japanese_font_for_style(serif: bool, bold: bool) -> Option<&'static CraftFont> {
-    document_face(CRAFT_FONTS, serif, bold)
+    document_face(&CRAFT_FONTS, serif, bold)
 }
 
 /// Every `Jpan` face that can stand in for the document text, the best match for the style first
@@ -238,7 +304,7 @@ pub fn document_japanese_font_for_style(serif: bool, bold: bool) -> Option<&'sta
 /// every glyph (their coverage of e.g. Cyrillic differs), so a caller can move on to the next one.
 /// Empty without craft-fonts.
 pub fn document_japanese_fonts_for_style(serif: bool, bold: bool) -> Vec<&'static CraftFont> {
-    document_faces(CRAFT_FONTS, serif, bold)
+    document_faces(&CRAFT_FONTS, serif, bold)
 }
 
 /// The scripts the bundled Inter faces are for.
@@ -301,8 +367,8 @@ const fn str_eq(a: &str, b: &str) -> bool {
 
 const fn find(family: &str, style: &str) -> Option<&'static [u8]> {
     let mut i = 0;
-    while i < CRAFT_FONTS.len() {
-        let f = &CRAFT_FONTS[i];
+    while i < compiled::CRAFT_FONTS.len() {
+        let f = &compiled::CRAFT_FONTS[i];
         if str_eq(f.family, family) && str_eq(f.style, style) {
             return Some(f.bytes);
         }
