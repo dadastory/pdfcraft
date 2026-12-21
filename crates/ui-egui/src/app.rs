@@ -174,19 +174,31 @@ impl PdfCraftApp {
     /// Embedded browser host. Use the framework's inert file service so a cancelled or
     /// unsupported host operation never falls back to a local picker or a direct download.
     #[cfg(target_arch = "wasm32")]
-    pub fn embedded(ctx: &egui::Context, light: bool) -> Result<Self, String> {
+    pub fn embedded(ctx: &egui::Context, light: bool, language: &str) -> Result<Self, String> {
         use craft::theme::ModeChoice;
+        let lang = i18n::Lang::from_pref(language);
+        i18n::set_current(lang);
         let repaint = ctx.clone();
         let system = craft::ui::runtime::env::SystemReader::start(move || repaint.request_repaint());
         let spec = craft::ui::InstallSpec::new(craft::host::target::ShellInfo::default(), Arc::new(craft::window::system::NoWindows)).system(system);
-        craft::ui::shell::embed::install(ctx, spec, &crate::fonts::ui_fonts(i18n::current())).map_err(|e| e.to_string())?;
+        craft::ui::shell::embed::install(ctx, spec, &crate::fonts::ui_fonts(lang)).map_err(|e| e.to_string())?;
         let host = Host::builder(crate::APP_INFO).i18n(i18n::host_catalogs()).build();
         let repaint = ctx.clone();
         let wake = craft::host::Wake::new(move || repaint.request_repaint());
         let (intake, _) = craft::platform::open::FileIntake::new(wake);
         let mut app = Self::with_host(Arc::new(host), AppServices::system(ctx, intake));
+        app.language = language.into();
         app.theme_preference = if light { ModeChoice::Light } else { ModeChoice::Dark };
         Ok(app)
+    }
+
+    /// Override the system scale for this embedded context only. An explicit
+    /// size selected in the editor still takes precedence over automatic sizing.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_embedded_appearance(&mut self, ctx: &egui::Context, scale: f32, dark: bool) {
+        use craft::theme::ModeChoice;
+        self.theme_preference = if dark { ModeChoice::Dark } else { ModeChoice::Light };
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("page-scale"), scale));
     }
 
     /// The app over the desktop's own services, waking `ctx`.
@@ -610,6 +622,8 @@ impl PdfCraftApp {
         let lang = i18n::Lang::from_pref(&self.language);
         let direction = if lang.rtl() { craft_i18n::Direction::Rtl } else { craft_i18n::Direction::Ltr };
         let system = craft::ui::runtime::env::system_text_scale(ctx).unwrap_or(1.0);
+        #[cfg(target_arch = "wasm32")]
+        let system = ctx.data(|data| data.get_temp::<f32>(egui::Id::unique("page-scale"))).unwrap_or(system);
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
         let mut root = RootEnv::new()
             .mode(self.theme_preference)
